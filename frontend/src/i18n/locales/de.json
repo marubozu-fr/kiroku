@@ -830,7 +830,8 @@
         "label_placeholder": "z. B. Setup-Bestätigung",
         "timeframe_required": "Füge jedem Screenshot einen Timeframe hinzu",
         "invalid_file": "Einige Dateien wurden übersprungen: Nur JPG, PNG und WebP bis 5 MB sind erlaubt.",
-        "upload_error": "Der Trade wurde gespeichert, aber einige Screenshots konnten nicht hochgeladen werden."
+        "upload_partial_error": "{{failed}} von {{total}} Screenshots konnten nicht hochgeladen werden. Sie werden unten weiterhin aufgeführt — beheben Sie das Problem und speichern Sie erneut.",
+        "delete_error": "Einige Screenshots konnten nicht gelöscht werden."
       },
       "emotions_nudge": {
         "message": "Noch keine Emotionen konfiguriert. Importiere unser Starter-Set, um loszulegen, oder füge in den Einstellungen eigene hinzu.",

@@ -830,7 +830,8 @@
         "label_placeholder": "es. Conferma del setup",
         "timeframe_required": "Aggiungi un timeframe a ogni screenshot",
         "invalid_file": "Alcuni file sono stati ignorati: sono ammessi solo JPG, PNG e WebP fino a 5 MB.",
-        "upload_error": "Il trade è stato salvato ma alcuni screenshot non sono stati caricati."
+        "upload_partial_error": "{{failed}} screenshot su {{total}} non sono stati caricati. Restano elencati qui sotto — risolvi il problema e salva di nuovo.",
+        "delete_error": "Non è stato possibile eliminare alcuni screenshot."
       },
       "emotions_nudge": {
         "message": "Nessuna emozione configurata per ora. Importa il nostro set iniziale per iniziare, oppure aggiungi le tue nelle Impostazioni.",

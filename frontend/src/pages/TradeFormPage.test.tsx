@@ -123,6 +123,11 @@ interface StubOptions {
   entryTimeframeUnitDefault?: string | null
   entryTimeframeValueDefault?: number | null
   chartTimeframesWarningThreshold?: number
+  /**
+   * Per-screenshot-upload-call error messages, in call order (#257). A `null`
+   * (or a missing index once the array is exhausted) means that call succeeds.
+   */
+  screenshotUploadErrors?: (string | null)[]
 }
 
 /**
@@ -140,7 +145,9 @@ function stubApi({
   entryTimeframeUnitDefault = null,
   entryTimeframeValueDefault = null,
   chartTimeframesWarningThreshold = 8,
+  screenshotUploadErrors,
 }: StubOptions = {}) {
+  let screenshotUploadCount = 0
   const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
@@ -161,7 +168,15 @@ function stubApi({
     }
 
     if (method === 'POST' && input.includes('/screenshots')) {
-      return jsonResponse({ id: 99 })
+      const callIndex = screenshotUploadCount
+      screenshotUploadCount += 1
+      const error = screenshotUploadErrors?.[callIndex] ?? null
+      if (error) {
+        return jsonResponse(null, { ok: false, status: 400, error })
+      }
+      // A unique id per call keeps React's list keys distinct when several
+      // screenshots are uploaded in the same test.
+      return jsonResponse({ id: 99 + callIndex })
     }
     if (method === 'DELETE' && input.startsWith('/api/screenshots/')) {
       return jsonResponse({ id: 99 })
@@ -1073,5 +1088,193 @@ describe('TradeFormPage — entry timeframe default (#238)', () => {
     // Confirmation is shown; the "Save as default" link disappears.
     expect(await screen.findByText('Saved!')).toBeInTheDocument()
     expect(screen.queryByText('Save as default')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Per-file screenshot upload errors (#257)
+// ---------------------------------------------------------------------------
+
+describe('TradeFormPage — per-file screenshot upload errors (#257)', () => {
+  /**
+   * jsdom does not implement `URL.createObjectURL` — stub it (and its revoke
+   * counterpart) with a unique URL per call, since staged screenshot cards are
+   * keyed by `shot.url`.
+   */
+  function stubObjectUrls() {
+    let counter = 0
+    const createObjectURL = vi.fn(() => `blob:mock-${counter++}`)
+    const revokeObjectURL = vi.fn()
+    Object.assign(URL, { createObjectURL, revokeObjectURL })
+    return { createObjectURL, revokeObjectURL }
+  }
+
+  /** Stage `files` through the hidden input rendered by Mantine's FileButton. */
+  function stageFiles(container: HTMLElement, files: File[]) {
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')
+    assertDefined(input)
+    fireEvent.change(input, { target: { files } })
+  }
+
+  /**
+   * Fill the required timeframe (value + unit) for every staged screenshot
+   * card, in staging order — submit is blocked otherwise.
+   */
+  async function fillStagedTimeframes(count: number) {
+    const removeButtons = await screen.findAllByRole('button', { name: 'Remove screenshot' })
+    expect(removeButtons).toHaveLength(count)
+    for (const button of removeButtons) {
+      const card = button.closest<HTMLElement>('[class*="mantine-Card-root"]')
+      assertDefined(card)
+      const scoped = within(card)
+      fireEvent.change(scoped.getByLabelText('Timeframe value'), { target: { value: '15' } })
+      fireEvent.click(scoped.getByLabelText('Timeframe unit'))
+      fireEvent.click(await screen.findByRole('option', { name: 'Minutes' }))
+    }
+  }
+
+  /** POSTs made to a trade's screenshots sub-resource. */
+  function screenshotPosts(fetchMock: ReturnType<typeof stubApi>) {
+    return fetchMock.mock.calls.filter(
+      ([input, init]: [string, RequestInit?]) =>
+        (init?.method ?? 'GET') === 'POST' && input.includes('/screenshots'),
+    )
+  }
+
+  /** POST/PUT requests that create or update a trade itself (never screenshots). */
+  function tradeSaves(fetchMock: ReturnType<typeof stubApi>) {
+    return fetchMock.mock.calls.filter(
+      ([input, init]: [string, RequestInit?]) =>
+        ((init?.method ?? 'GET') === 'POST' || (init?.method ?? 'GET') === 'PUT') &&
+        input.startsWith('/api/trades') &&
+        !input.includes('/screenshots'),
+    )
+  }
+
+  it('uploads staged screenshots one-by-one so a single failure does not abort the rest', async () => {
+    // Staging order maps to the stubbed URLs: a.png -> blob:mock-0, and so on.
+    const { revokeObjectURL } = stubObjectUrls()
+    const fetchMock = stubApi({ screenshotUploadErrors: ['File too large', null, null] })
+    const { container } = renderNew()
+
+    await screen.findByText('New trade')
+    fillRequired()
+    stageFiles(container, [
+      new File(['a'], 'a.png', { type: 'image/png' }),
+      new File(['b'], 'b.png', { type: 'image/png' }),
+      new File(['c'], 'c.png', { type: 'image/png' }),
+    ])
+    await fillStagedTimeframes(3)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create trade' }))
+
+    // All 3 files are attempted — the first failure does not stop the loop.
+    await waitFor(() => expect(screenshotPosts(fetchMock)).toHaveLength(3))
+    expect(await screen.findByText('File too large')).toBeInTheDocument()
+    // Only the failed file remains editable/staged: 1 main timeframe field
+    // (Configuration section) + 1 remaining staged screenshot field.
+    expect(screen.getAllByLabelText('Timeframe value')).toHaveLength(2)
+    // Each successful upload releases its object URL; the failed one keeps its
+    // preview on screen, so its URL must survive for the retry.
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-1')
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-2')
+    expect(revokeObjectURL).not.toHaveBeenCalledWith('blob:mock-0')
+  })
+
+  it('does not navigate away and keeps the form mounted on partial upload failure', async () => {
+    stubObjectUrls()
+    const fetchMock = stubApi({ screenshotUploadErrors: ['File too large', null, null] })
+    const { container } = renderNew()
+
+    await screen.findByText('New trade')
+    fillRequired()
+    stageFiles(container, [
+      new File(['a'], 'a.png', { type: 'image/png' }),
+      new File(['b'], 'b.png', { type: 'image/png' }),
+      new File(['c'], 'c.png', { type: 'image/png' }),
+    ])
+    await fillStagedTimeframes(3)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create trade' }))
+
+    await waitFor(() => expect(screenshotPosts(fetchMock)).toHaveLength(3))
+    expect(screen.queryByText('Trade detail')).not.toBeInTheDocument()
+    expect(screen.getByText('New trade')).toBeInTheDocument()
+  })
+
+  it('shows a summary alert naming how many screenshots failed to upload', async () => {
+    stubObjectUrls()
+    const fetchMock = stubApi({ screenshotUploadErrors: ['File too large', null, null] })
+    const { container } = renderNew()
+
+    await screen.findByText('New trade')
+    fillRequired()
+    stageFiles(container, [
+      new File(['a'], 'a.png', { type: 'image/png' }),
+      new File(['b'], 'b.png', { type: 'image/png' }),
+      new File(['c'], 'c.png', { type: 'image/png' }),
+    ])
+    await fillStagedTimeframes(3)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create trade' }))
+
+    await waitFor(() => expect(screenshotPosts(fetchMock)).toHaveLength(3))
+    expect(
+      await screen.findByText(
+        '1 of 3 screenshots could not be uploaded. They are still listed below — fix the problem and save again.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('retries against the already-created trade with PUT, never creating a duplicate', async () => {
+    stubObjectUrls()
+    // The first screenshot POST fails; the retry's screenshot POST (call
+    // index 1, past the end of the array) succeeds.
+    const fetchMock = stubApi({ screenshotUploadErrors: ['File too large'] })
+    const { container } = renderNew()
+
+    await screen.findByText('New trade')
+    fillRequired()
+    stageFiles(container, [new File(['a'], 'a.png', { type: 'image/png' })])
+    await fillStagedTimeframes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create trade' }))
+    await waitFor(() => expect(screenshotPosts(fetchMock)).toHaveLength(1))
+    expect(await screen.findByText('File too large')).toBeInTheDocument()
+    expect(tradeSaves(fetchMock)).toHaveLength(1)
+
+    // Retry: the trade already exists (savedTradeIdRef) — this must PUT it,
+    // never POST a second trade.
+    fireEvent.click(screen.getByRole('button', { name: 'Create trade' }))
+
+    await waitFor(() => {
+      const putCall = tradeSaves(fetchMock).find(
+        ([input, init]: [string, RequestInit?]) =>
+          (init?.method ?? 'GET') === 'PUT' && input === '/api/trades/7',
+      )
+      expect(putCall).toBeDefined()
+    })
+    const postSaves = tradeSaves(fetchMock).filter(
+      ([, init]: [string, RequestInit?]) => (init?.method ?? 'GET') === 'POST',
+    )
+    expect(postSaves).toHaveLength(1)
+
+    expect(await screen.findByText('Trade detail')).toBeInTheDocument()
+  })
+
+  it('navigates to the trade detail page when all staged screenshots upload successfully', async () => {
+    stubObjectUrls()
+    const fetchMock = stubApi()
+    const { container } = renderNew()
+
+    await screen.findByText('New trade')
+    fillRequired()
+    stageFiles(container, [new File(['a'], 'a.png', { type: 'image/png' })])
+    await fillStagedTimeframes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create trade' }))
+
+    await waitFor(() => expect(screenshotPosts(fetchMock)).toHaveLength(1))
+    expect(await screen.findByText('Trade detail')).toBeInTheDocument()
   })
 })
