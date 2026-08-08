@@ -1,8 +1,10 @@
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
+from app.constants import TIMEFRAME_UNIT_WEIGHTS
 from app.errors import ValidationError
 from app.repositories import (
   emotion_repository,
@@ -63,6 +65,32 @@ def _parse_strs(raw: Optional[str]) -> list[str]:
   if not raw:
     return []
   return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+# Matches a '{value}{unit}' timeframe token, e.g. '15m' (units are lowercase
+# since issue #263).
+_TIMEFRAME_TOKEN_RE = re.compile(r"^(\d+)([a-z]+)$")
+
+
+def _sort_timeframe_tokens(tokens: set[str]) -> list[str]:
+  """Sort timeframe tokens ascending by unit weight then numeric value.
+
+  Mirrors chart_service.resolve_chart_timeframes and the frontend
+  sortTimeframeTokens helper (frontend/src/utils/timeframes.ts). Tokens that
+  don't match '{value}{unit}' are preserved (never dropped) and sorted
+  alphabetically after all valid ones.
+  """
+  parsed: list[tuple[int, int, str]] = []
+  unparseable: list[str] = []
+  for token in tokens:
+    match = _TIMEFRAME_TOKEN_RE.match(token)
+    if match is None:
+      unparseable.append(token)
+      continue
+    value, unit = match.group(1), match.group(2)
+    parsed.append((TIMEFRAME_UNIT_WEIGHTS.get(unit, 99), int(value), token))
+  parsed.sort(key=lambda item: (item[0], item[1]))
+  return [item[2] for item in parsed] + sorted(unparseable)
 
 
 def _timeframe_token(trade: dict[str, Any]) -> Optional[str]:
@@ -274,7 +302,7 @@ def get_available_filters(
   return {
     "assets": sorted(assets.values(), key=lambda a: a["name"]),
     "directions": [d for d in _DIRECTION_ORDER if d in directions],
-    "timeframes": sorted(timeframes),
+    "timeframes": _sort_timeframe_tokens(timeframes),
     "tags": sorted(
       ({"id": tid, "name": tag_names.get(tid, "")} for tid in tag_ids),
       key=lambda x: x["name"],

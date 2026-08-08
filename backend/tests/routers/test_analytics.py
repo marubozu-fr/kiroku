@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.analytics_service import _sort_timeframe_tokens
 
 # ---------------------------------------------------------------------------
 # Shared helpers (self-contained — no cross-file imports)
@@ -380,6 +381,38 @@ def test_statistics_timeframe_filter_matches_normalised_units() -> None:
 
   assert data["available_filters"]["timeframes"] == ["1d"]
   assert daily["statistics"]["total_trades"] == 2
+
+
+def test_statistics_available_timeframes_sorted_by_unit_weight() -> None:
+  """available_filters.timeframes is sorted by unit weight then value (issue #269).
+
+  Before this fix a plain alphabetical sort() produced '15m, 1d, 1h, 1m, 4h, 5m'.
+  """
+  with TestClient(app) as client:
+    asset_id = _create_asset(client)
+    for unit, value in [("m", 1), ("m", 5), ("m", 15), ("h", 1), ("h", 4), ("d", 1)]:
+      _trade(
+        client,
+        asset_id,
+        "2024-01-10",
+        110.0,
+        timeframe_unit=unit,
+        timeframe_value=value,
+      )
+
+    data = _stats(client)
+
+  assert data["available_filters"]["timeframes"] == ["1m", "5m", "15m", "1h", "4h", "1d"]
+
+
+def test_sort_timeframe_tokens_preserves_unparseable_tokens() -> None:
+  """Tokens that don't match '{value}{unit}' are kept and sorted after valid ones.
+
+  Mirrors the frontend sortTimeframeTokens helper (frontend/src/utils/timeframes.ts).
+  """
+  result = _sort_timeframe_tokens({"4h", "bogus", "1m", "also-bad", "1d"})
+
+  assert result == ["1m", "4h", "1d", "also-bad", "bogus"]
 
 
 # ---------------------------------------------------------------------------
