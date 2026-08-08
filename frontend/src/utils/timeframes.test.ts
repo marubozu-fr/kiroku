@@ -6,7 +6,14 @@ import es from '@/i18n/locales/es.json'
 import itLocale from '@/i18n/locales/it.json'
 import de from '@/i18n/locales/de.json'
 import pt from '@/i18n/locales/pt.json'
-import { TIMEFRAME_UNITS, compareTimeframes, formatTimeframe, sortTimeframes } from './timeframes'
+import {
+  TIMEFRAME_UNITS,
+  compareTimeframes,
+  formatTimeframe,
+  parseTimeframe,
+  sortTimeframeTokens,
+  sortTimeframes,
+} from './timeframes'
 
 describe('TIMEFRAME_UNITS', () => {
   it('is lowercase — case never carries meaning (issue #263)', () => {
@@ -73,5 +80,46 @@ describe('compareTimeframes', () => {
 
   it('orders by value within the same unit', () => {
     expect(compareTimeframes({ value: 5, unit: 'm' }, { value: 15, unit: 'm' })).toBeLessThan(0)
+  })
+})
+
+describe('parseTimeframe', () => {
+  it('parses a display token into value and unit', () => {
+    expect(parseTimeframe('15m')).toEqual({ value: 15, unit: 'm' })
+    expect(parseTimeframe('1d')).toEqual({ value: 1, unit: 'd' })
+    expect(parseTimeframe('4h')).toEqual({ value: 4, unit: 'h' })
+  })
+
+  it('lowercases the unit', () => {
+    expect(parseTimeframe('15M')).toEqual({ value: 15, unit: 'm' })
+  })
+
+  it('returns null for unparseable tokens', () => {
+    expect(parseTimeframe('')).toBeNull()
+    expect(parseTimeframe('abc')).toBeNull()
+    expect(parseTimeframe('m15')).toBeNull()
+    expect(parseTimeframe('0m')).toBeNull()
+  })
+})
+
+describe('sortTimeframeTokens', () => {
+  it('sorts tokens ascending by unit weight then value', () => {
+    expect(sortTimeframeTokens(['15m', '1d', '1h', '1m', '4h', '5m'])).toEqual([
+      '1m',
+      '5m',
+      '15m',
+      '1h',
+      '4h',
+      '1d',
+    ])
+  })
+
+  it('keeps unparseable tokens, sorted alphabetically after the valid ones', () => {
+    expect(sortTimeframeTokens(['1d', 'weird', '1m', 'abc'])).toEqual([
+      '1m',
+      '1d',
+      'abc',
+      'weird',
+    ])
   })
 })

@@ -31,3 +31,41 @@ export function sortTimeframes(list: ChartTimeframe[]): ChartTimeframe[] {
 export function formatTimeframe(timeframe: ChartTimeframe): string {
   return `${timeframe.value}${timeframe.unit}`
 }
+
+/**
+ * Parse a display token (e.g. `"15m"`, `"1d"`) back into a `ChartTimeframe`.
+ * Returns null when the token doesn't match `<positive integer><unit>`, e.g.
+ * an empty string or an unrecognised unit.
+ */
+export function parseTimeframe(token: string): ChartTimeframe | null {
+  const match = /^(\d+)([a-zA-Z]+)$/.exec(token)
+  if (!match) {
+    return null
+  }
+  const [, digits, unit] = match
+  const value = Number(digits)
+  if (!Number.isFinite(value) || value <= 0) {
+    return null
+  }
+  return { value, unit: (unit ?? '').toLowerCase() }
+}
+
+/**
+ * Sort a list of display tokens (e.g. `["1d", "15m"]`) ascending by unit
+ * weight then value, reusing `compareTimeframes`. Tokens that fail to parse
+ * are kept (never dropped) and sorted alphabetically after all valid ones.
+ */
+export function sortTimeframeTokens(tokens: string[]): string[] {
+  const parsed: { token: string; timeframe: ChartTimeframe }[] = []
+  const unparseable: string[] = []
+  for (const token of tokens) {
+    const timeframe = parseTimeframe(token)
+    if (timeframe) {
+      parsed.push({ token, timeframe })
+    } else {
+      unparseable.push(token)
+    }
+  }
+  parsed.sort((a, b) => compareTimeframes(a.timeframe, b.timeframe))
+  return [...parsed.map((p) => p.token), ...unparseable.sort()]
+}
