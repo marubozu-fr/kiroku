@@ -1,6 +1,6 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithProviders } from '@/test/utils'
 import type { TradeSummary } from '@/types/trade'
 import type { NewsEvent } from '@/types/news'
@@ -28,8 +28,10 @@ import { assertDefined } from '@/test/helpers'
 
 /**
  * All test dates target June 2026.
- * Because selectedYear === currentYear (2026), `defaultDisplayMonth` returns
- * `dayjs().startOf('month')` — June 2026.
+ * `defaultDisplayMonth` falls back to `dayjs().startOf('month')` when
+ * selectedYear === currentYear, so the system clock is frozen to June 2026
+ * (see beforeEach/afterEach below) to keep the calendar showing that month
+ * regardless of the real-world date.
  * We pass a live trade in June 2026 to ensure the grid is showing that month.
  * News dates use local-time strings (no trailing Z) so dayjs parses them in
  * local time and the rendered day matches the calendar cell date string.
@@ -121,7 +123,16 @@ function desktopGrid(): HTMLElement {
 // Default mock wiring — reset between tests so state does not bleed across.
 // ---------------------------------------------------------------------------
 
+// Freeze the clock inside June 2026: the calendar's defaultDisplayMonth falls
+// back to the current month, so tests must run as if "today" is in June 2026
+// for the June fixtures to appear in the visible grid.
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  vi.setSystemTime(new Date('2026-06-15T12:00:00'))
+})
+
 afterEach(() => {
+  vi.useRealTimers()
   vi.resetAllMocks()
 })
 

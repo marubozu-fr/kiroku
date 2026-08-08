@@ -1,6 +1,6 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JournalPage } from '@/pages/JournalPage'
 import type { Asset } from '@/types/referenceData'
 import type { TradeSummary } from '@/types/trade'
@@ -108,7 +108,16 @@ function renderJournal() {
   )
 }
 
+// All fixtures target June 2026. The calendar's defaultDisplayMonth falls
+// back to the current month, so the clock is frozen inside June 2026 to keep
+// the fixtures visible regardless of the real-world date.
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  vi.setSystemTime(new Date('2026-06-15T12:00:00'))
+})
+
 afterEach(() => {
+  vi.useRealTimers()
   mockStorage.clear()
   vi.unstubAllGlobals()
   // Re-install the localStorage mock that unstubAllGlobals just removed.
