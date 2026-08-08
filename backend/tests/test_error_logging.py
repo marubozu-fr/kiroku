@@ -3,7 +3,9 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
+from app.errors import BackupError
 from app.main import app
+from app.services import backup_service
 
 
 def test_not_found_error_logs_warning(caplog: pytest.LogCaptureFixture) -> None:
@@ -38,3 +40,24 @@ def test_validation_error_logs_warning(caplog: pytest.LogCaptureFixture) -> None
   assert "GET /api/trades/statistics/not-a-year -> 422:" in message
   assert message.endswith(f": {body['error']}")
   assert records[0].levelname == "WARNING"
+
+
+def test_backup_error_logs_at_error_level(
+  caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  async def failing_backup() -> dict:
+    raise BackupError("Backup failed")
+
+  monkeypatch.setattr(backup_service, "create_backup", failing_backup)
+
+  with caplog.at_level(logging.WARNING, logger="kiroku"):
+    with TestClient(app) as client:
+      response = client.post("/api/backup")
+
+  assert response.status_code == 500
+  assert response.json() == {"data": None, "error": "Backup failed"}
+
+  records = [r for r in caplog.records if r.name == "kiroku"]
+  assert len(records) == 1
+  assert records[0].levelname == "ERROR"
+  assert records[0].getMessage() == "POST /api/backup -> 500: Backup failed"

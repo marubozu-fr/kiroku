@@ -58,8 +58,15 @@ def _error_response(
   request: Request, status_code: int, message: str
 ) -> JSONResponse:
   """Wrap an error in the standard { data, error } envelope."""
-  logger.warning(
-    "%s %s -> %d: %s", request.method, request.url.path, status_code, message
+  # Client errors are expected noise; server errors deserve a louder level.
+  level = logging.ERROR if status_code >= 500 else logging.WARNING
+  logger.log(
+    level,
+    "%s %s -> %d: %s",
+    request.method,
+    request.url.path,
+    status_code,
+    message,
   )
   return JSONResponse(
     status_code=status_code, content=ApiResponse(error=message).model_dump()
