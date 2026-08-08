@@ -180,4 +180,25 @@ describe('FilterPanel', () => {
     expect(screen.getByText('P&L (R)')).toBeInTheDocument()
     expect(screen.getByText('Duration')).toBeInTheDocument()
   })
+
+  it('renders entry timeframe options sorted by unit weight, not alphabetically (issue #265)', async () => {
+    const props = makeProps()
+    props.availableFilters = {
+      ...AVAILABLE_FILTERS,
+      timeframes: ['15m', '1d', '1h', '1m', '4h', '5m'],
+    }
+    renderWithProviders(<FilterPanel {...props} />)
+
+    fireEvent.click(screen.getByLabelText('Entry timeframe', { selector: 'input' }))
+
+    const options = await screen.findAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual([
+      '1m',
+      '5m',
+      '15m',
+      '1h',
+      '4h',
+      '1d',
+    ])
+  })
 })

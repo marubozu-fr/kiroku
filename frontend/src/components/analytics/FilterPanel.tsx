@@ -20,6 +20,7 @@ import { useDisclosure } from '@mantine/hooks'
 import dayjs from 'dayjs'
 import type { AnalyticsFilters, AvailableFilters } from '@/types/analytics'
 import { formatAssetLabel } from '@/utils/format'
+import { sortTimeframeTokens } from '@/utils/timeframes'
 import classes from './FilterPanel.module.css'
 
 interface FilterPanelProps {
@@ -55,7 +56,7 @@ export function FilterPanel({
     label: e.name,
   }))
 
-  const timeframeOptions = availableFilters.timeframes.map((tf) => ({
+  const timeframeOptions = sortTimeframeTokens(availableFilters.timeframes).map((tf) => ({
     value: tf,
     label: tf,
   }))
