@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -30,6 +31,8 @@ from app.routers import (
 )
 from app.services.candle_service import migrate_candle_filenames
 
+logger = logging.getLogger("kiroku")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -51,8 +54,20 @@ app.add_middleware(
 )
 
 
-def _error_response(status_code: int, message: str) -> JSONResponse:
+def _error_response(
+  request: Request, status_code: int, message: str
+) -> JSONResponse:
   """Wrap an error in the standard { data, error } envelope."""
+  # Client errors are expected noise; server errors deserve a louder level.
+  level = logging.ERROR if status_code >= 500 else logging.WARNING
+  logger.log(
+    level,
+    "%s %s -> %d: %s",
+    request.method,
+    request.url.path,
+    status_code,
+    message,
+  )
   return JSONResponse(
     status_code=status_code, content=ApiResponse(error=message).model_dump()
   )
@@ -62,35 +77,35 @@ def _error_response(status_code: int, message: str) -> JSONResponse:
 async def not_found_handler(
   request: Request, exc: NotFoundError
 ) -> JSONResponse:
-  return _error_response(404, str(exc))
+  return _error_response(request, 404, str(exc))
 
 
 @app.exception_handler(DuplicateError)
 async def duplicate_handler(
   request: Request, exc: DuplicateError
 ) -> JSONResponse:
-  return _error_response(409, str(exc))
+  return _error_response(request, 409, str(exc))
 
 
 @app.exception_handler(ConflictError)
 async def conflict_handler(
   request: Request, exc: ConflictError
 ) -> JSONResponse:
-  return _error_response(409, str(exc))
+  return _error_response(request, 409, str(exc))
 
 
 @app.exception_handler(ValidationError)
 async def validation_error_handler(
   request: Request, exc: ValidationError
 ) -> JSONResponse:
-  return _error_response(400, str(exc))
+  return _error_response(request, 400, str(exc))
 
 
 @app.exception_handler(BackupError)
 async def backup_error_handler(
   request: Request, exc: BackupError
 ) -> JSONResponse:
-  return _error_response(500, str(exc))
+  return _error_response(request, 500, str(exc))
 
 
 @app.exception_handler(RequestValidationError)
@@ -101,7 +116,7 @@ async def validation_handler(
   first = exc.errors()[0]
   location = ".".join(str(part) for part in first["loc"] if part != "body")
   message = f"{location}: {first['msg']}" if location else first["msg"]
-  return _error_response(422, message)
+  return _error_response(request, 422, message)
 
 
 app.include_router(assets.router)
