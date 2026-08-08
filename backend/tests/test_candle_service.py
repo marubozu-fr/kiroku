@@ -603,13 +603,16 @@ def test_timeframe_to_ms_tradingview_hour_tokens() -> None:
 
 
 def test_timeframe_to_ms_tradingview_day_tokens() -> None:
-  """Day tokens ('{N}D') resolve correctly."""
+  """Day tokens ('{N}d') resolve correctly, whatever their casing (issue #263)."""
+  assert candle_service.timeframe_to_ms("1d") == _D1
+  assert candle_service.timeframe_to_ms("2d") == 2 * _D1
   assert candle_service.timeframe_to_ms("1D") == _D1
   assert candle_service.timeframe_to_ms("2D") == 2 * _D1
 
 
 def test_timeframe_to_ms_tradingview_week_token() -> None:
-  """Week token '1W' resolves to seven days in milliseconds."""
+  """Week token '1w' resolves to seven days in milliseconds, either casing."""
+  assert candle_service.timeframe_to_ms("1w") == _W1
   assert candle_service.timeframe_to_ms("1W") == _W1
 
 

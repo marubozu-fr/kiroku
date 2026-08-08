@@ -1,8 +1,12 @@
+import json
+import logging
 import os
 from pathlib import Path
 
 import aiosqlite
 from databases import Database
+
+logger = logging.getLogger("kiroku")
 
 # SQLite file lives in backend/data/kiroku.db, created on first run (gitignored).
 # KIROKU_DB_PATH overrides the location (used by the test suite for isolation).
@@ -29,6 +33,41 @@ async def apply_schema() -> None:
     await connection.execute("PRAGMA foreign_keys = ON")
     await connection.executescript(schema)
     await connection.commit()
+
+
+async def _normalise_json_timeframe_units(
+  connection: aiosqlite.Connection, select_sql: str, update_sql: str
+) -> int:
+  """Lowercase the "unit" of every entry in a chart-timeframes JSON column.
+
+  *select_sql* must yield (row id, JSON text) pairs and *update_sql* takes
+  (JSON text, row id). Rows that are already lowercase are left untouched, so
+  re-running is a no-op. Malformed JSON is skipped rather than raising: a
+  migration must never fail a startup. Returns the number of rows rewritten.
+  """
+  cursor = await connection.execute(select_sql)
+  rows = await cursor.fetchall()
+  rewritten = 0
+  for row_id, raw in rows:
+    if not raw:
+      continue
+    try:
+      entries = json.loads(raw)
+    except (TypeError, ValueError):
+      continue
+    if not isinstance(entries, list):
+      continue
+    normalised = [
+      {**entry, "unit": entry["unit"].lower()}
+      if isinstance(entry, dict) and isinstance(entry.get("unit"), str)
+      else entry
+      for entry in entries
+    ]
+    if normalised == entries:
+      continue
+    await connection.execute(update_sql, (json.dumps(normalised), row_id))
+    rewritten += 1
+  return rewritten
 
 
 async def apply_migrations() -> None:
@@ -166,16 +205,25 @@ async def apply_migrations() -> None:
     if "chart_timeframes" not in columns:
       await connection.execute("ALTER TABLE trades ADD COLUMN chart_timeframes TEXT")
 
-    # Normalise timeframe unit casing to TradingView convention (issue #235):
-    # 'd' → 'D' (day) and 'w' → 'W' (week). Lowercase 'm' and 'h' are already
-    # correct. These UPDATEs are idempotent: after the first run no rows match
-    # the WHERE clause, so subsequent runs are no-ops.
+    # Normalise timeframe unit casing to lowercase (issue #263). Units are
+    # stored lowercase everywhere and case never carries meaning, so 'D'/'W'
+    # (the TradingView casing introduced by issue #235, whose inverse migration
+    # this replaces) and the 'M'/'H' units imported from TraderPro all collapse
+    # onto {m, h, d, w}. Every write path normalises before storing, so these
+    # statements only ever touch rows written by an older version: once the
+    # database is clean nothing matches and later runs are no-ops.
+    normalised = 0
     if "timeframe_unit" in columns:
-      await connection.execute(
-        "UPDATE trades SET timeframe_unit = 'D' WHERE timeframe_unit = 'd'"
+      cursor = await connection.execute(
+        "UPDATE trades SET timeframe_unit = LOWER(timeframe_unit) "
+        "WHERE timeframe_unit IS NOT NULL AND timeframe_unit <> LOWER(timeframe_unit)"
       )
-      await connection.execute(
-        "UPDATE trades SET timeframe_unit = 'W' WHERE timeframe_unit = 'w'"
+      normalised += cursor.rowcount
+    if "chart_timeframes" in columns:
+      normalised += await _normalise_json_timeframe_units(
+        connection,
+        "SELECT id, chart_timeframes FROM trades WHERE chart_timeframes IS NOT NULL",
+        "UPDATE trades SET chart_timeframes = ? WHERE id = ?",
       )
 
     cursor = await connection.execute(
@@ -185,12 +233,35 @@ async def apply_migrations() -> None:
       cursor = await connection.execute("PRAGMA table_info(trade_screenshots)")
       screenshot_columns = {row[1] for row in await cursor.fetchall()}
       if "timeframe_unit" in screenshot_columns:
-        await connection.execute(
-          "UPDATE trade_screenshots SET timeframe_unit = 'D' WHERE timeframe_unit = 'd'"
+        cursor = await connection.execute(
+          "UPDATE trade_screenshots SET timeframe_unit = LOWER(timeframe_unit) "
+          "WHERE timeframe_unit IS NOT NULL AND timeframe_unit <> LOWER(timeframe_unit)"
         )
-        await connection.execute(
-          "UPDATE trade_screenshots SET timeframe_unit = 'W' WHERE timeframe_unit = 'w'"
+        normalised += cursor.rowcount
+
+    cursor = await connection.execute(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_preferences'"
+    )
+    if await cursor.fetchone() is not None:
+      cursor = await connection.execute("PRAGMA table_info(user_preferences)")
+      preference_columns = {row[1] for row in await cursor.fetchall()}
+      if "entry_timeframe_unit_default" in preference_columns:
+        cursor = await connection.execute(
+          "UPDATE user_preferences "
+          "SET entry_timeframe_unit_default = LOWER(entry_timeframe_unit_default) "
+          "WHERE entry_timeframe_unit_default IS NOT NULL "
+          "AND entry_timeframe_unit_default <> LOWER(entry_timeframe_unit_default)"
         )
+        normalised += cursor.rowcount
+      if "chart_timeframes_default" in preference_columns:
+        normalised += await _normalise_json_timeframe_units(
+          connection,
+          "SELECT id, chart_timeframes_default FROM user_preferences",
+          "UPDATE user_preferences SET chart_timeframes_default = ? WHERE id = ?",
+        )
+
+    if normalised:
+      logger.info("Normalised timeframe unit casing on %d row(s)", normalised)
 
     await connection.commit()
 

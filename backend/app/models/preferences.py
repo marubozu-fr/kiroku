@@ -21,7 +21,7 @@ class PreferencesResponse(BaseModel):
   # raw key is returned to the client to prefill the Settings field.
   massive_api_key: str
   # Ordered list of chart timeframes the user wants available in the UI.
-  # Each entry is {"unit": "m"|"h"|"D"|"W", "value": <positive int>}.
+  # Each entry is {"unit": "m"|"h"|"d"|"w", "value": <positive int>}.
   chart_timeframes_default: list[dict]
   entry_timeframe_unit_default: Optional[str]
   entry_timeframe_value_default: Optional[int]

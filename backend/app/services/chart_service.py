@@ -8,6 +8,11 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from app.constants import (
+  TIMEFRAME_UNIT_WEIGHTS,
+  TIMEFRAME_UNITS,
+  normalize_timeframe_unit,
+)
 from app.errors import FuturesResolutionError, ValidationError
 from app.models.asset import AssetCategory
 from app.repositories import asset_repository, trade_repository
@@ -21,21 +26,13 @@ from app.services import (
 logger = logging.getLogger(__name__)
 
 # Supported legacy chart resolutions. M1 is the stored (un-aggregated) timeframe.
-# These coexist with free-form TradingView-casing tokens ('15m', '4h', '1D')
+# These coexist with free-form '{value}{unit}' tokens ('15m', '4h', '1d')
 # accepted since issue #236.
 RESOLUTIONS: tuple[str, ...] = ("M1", "M5", "M15", "H1", "H4", "D1")
 
 # Soft cap on the number of configured chart timeframes. Past this the frontend
 # shows a non-blocking warning; the backend enforces no hard limit (issue #235).
 CHART_TIMEFRAMES_WARNING_THRESHOLD = 8
-
-# Sort weight per timeframe unit, TradingView casing convention (issue #236):
-# minutes < hours < days < weeks. Used to order resolved chart timeframes.
-UNIT_WEIGHTS: dict[str, int] = {"m": 1, "h": 2, "D": 3, "W": 4}
-
-# Valid timeframe unit characters; derived from UNIT_WEIGHTS so the two stay in
-# sync. Same convention as preferences (issue #235).
-VALID_TIMEFRAME_UNITS: frozenset[str] = frozenset(UNIT_WEIGHTS)
 
 # Map a trade's entry-timeframe token ('{value}{unit}', e.g. '15m') to a
 # resolution. Unmapped tokens fall back to DEFAULT_RESOLUTION.
@@ -59,11 +56,11 @@ def _resolve_timeframe(resolution: Optional[str], trade: dict[str, Any]) -> str:
   """Return a validated resolution string.
 
   When *resolution* is provided it is validated and returned. Both legacy tokens
-  (case-insensitive: "M1", "M5", "H1", ...) and free-form TradingView-casing
-  tokens ("15m", "4h", "1D", "2W") are accepted; anything else raises
-  ValidationError (-> HTTP 400). When omitted it is derived from the trade's
-  entry timeframe, falling back to DEFAULT_RESOLUTION when that is unset or not
-  mappable.
+  (case-insensitive: "M1", "M5", "H1", ...) and free-form "{value}{unit}"
+  tokens ("15m", "4h", "1d", "2w", also case-insensitive) are accepted; anything
+  else raises ValidationError (-> HTTP 400). When omitted it is derived from the
+  trade's entry timeframe, falling back to DEFAULT_RESOLUTION when that is unset
+  or not mappable.
 
   Issue #236 lifted the old RESOLUTIONS-only gate now that `aggregate_candles`
   (candle_service) understands arbitrary `{value}{unit}` durations.
@@ -74,14 +71,14 @@ def _resolve_timeframe(resolution: Optional[str], trade: dict[str, Any]) -> str:
     if legacy in RESOLUTIONS:
       return legacy
     # candle_service.timeframe_to_ms raises ValueError for anything that is
-    # neither a legacy token nor a valid `{value}{unit}` TradingView token.
+    # neither a legacy token nor a valid `{value}{unit}` token.
     try:
       candle_service.timeframe_to_ms(token)
     except ValueError as exc:
       raise ValidationError(
         f"Invalid resolution '{resolution}'. Expected a legacy token "
         f"({', '.join(RESOLUTIONS)}) or a '{{value}}{{unit}}' token like "
-        "'15m', '4h', '1D'."
+        "'15m', '4h', '1d'."
       ) from exc
     return token
 
@@ -93,27 +90,25 @@ def _resolve_timeframe(resolution: Optional[str], trade: dict[str, Any]) -> str:
   return DEFAULT_RESOLUTION
 
 
-def validate_chart_timeframes(tfs: Any) -> None:
-  """Raise ValidationError when a chart-timeframes list is malformed.
+def validate_chart_timeframes(tfs: Any) -> list[dict[str, Any]]:
+  """Validate a chart-timeframes list and return it with units normalised.
 
-  Each entry must be a {"unit", "value"} object with a valid TradingView unit
-  ('m', 'h', 'D', 'W') and a positive integer value; duplicate (unit, value)
-  pairs are rejected. Mirrors the preferences validation (issue #235).
+  Each entry must be a {"unit", "value"} object with a valid unit (m, h, d, w)
+  and a positive integer value; duplicate (unit, value) pairs are rejected.
+  Units are lowercased before validation and the caller must persist the
+  returned list, so only lowercase units reach the database (issue #263).
   """
   if not isinstance(tfs, list):
     raise ValidationError("chart_timeframes must be a list")
   seen: set[tuple[str, int]] = set()
+  normalized: list[dict[str, Any]] = []
   for item in tfs:
     if not isinstance(item, dict):
       raise ValidationError(
         "Each chart_timeframes item must be an object with 'unit' and 'value'"
       )
-    unit = item.get("unit")
+    unit = normalize_timeframe_unit(item.get("unit"))
     value = item.get("value")
-    if unit not in VALID_TIMEFRAME_UNITS:
-      raise ValidationError(
-        f"Invalid timeframe unit '{unit}'. Valid units: m, h, D, W"
-      )
     # bool is a subclass of int in Python; reject it explicitly.
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
       raise ValidationError(
@@ -123,6 +118,8 @@ def validate_chart_timeframes(tfs: Any) -> None:
     if pair in seen:
       raise ValidationError(f"Duplicate timeframe {unit}{value} in chart_timeframes")
     seen.add(pair)
+    normalized.append({**item, "unit": unit})
+  return normalized
 
 
 def resolve_chart_timeframes(
@@ -137,7 +134,7 @@ def resolve_chart_timeframes(
        always present.
     3. Entries are de-duplicated by (unit, value), keeping the first occurrence.
     4. The entry timeframe is flagged with is_entry=True.
-    5. The list is sorted ascending by unit weight (m < h < D < W), then value.
+    5. The list is sorted ascending by unit weight (m < h < d < w), then value.
 
   Each returned entry is {"unit", "value", "resolution", "is_entry"} where
   `resolution` is the `{value}{unit}` token the candles endpoint expects.
@@ -148,7 +145,7 @@ def resolve_chart_timeframes(
   entry_unit = trade.get("timeframe_unit")
   entry_value = trade.get("timeframe_value")
   has_entry = (
-    entry_unit in VALID_TIMEFRAME_UNITS
+    entry_unit in TIMEFRAME_UNITS
     and isinstance(entry_value, int)
     and not isinstance(entry_value, bool)
     and entry_value > 0
@@ -179,7 +176,7 @@ def resolve_chart_timeframes(
       }
     )
 
-  resolved.sort(key=lambda tf: (UNIT_WEIGHTS.get(tf["unit"], 99), tf["value"]))
+  resolved.sort(key=lambda tf: (TIMEFRAME_UNIT_WEIGHTS.get(tf["unit"], 99), tf["value"]))
   return resolved
 
 

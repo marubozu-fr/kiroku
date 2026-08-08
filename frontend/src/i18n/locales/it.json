@@ -796,8 +796,8 @@
       "timeframe_units": {
         "m": "Minuti",
         "h": "Ore",
-        "D": "Giorni",
-        "W": "Settimane"
+        "d": "Giorni",
+        "w": "Settimane"
       },
       "validation": {
         "asset_required": "L'asset è obbligatorio",

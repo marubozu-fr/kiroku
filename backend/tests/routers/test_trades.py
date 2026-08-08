@@ -970,7 +970,7 @@ def test_create_trade_no_chart_timeframes_falls_back_to_user_defaults() -> None:
     # Establish a non-empty user default before creating the trade.
     pref_resp = client.patch(
       "/api/preferences",
-      json={"chart_timeframes_default": [{"unit": "D", "value": 1}]},
+      json={"chart_timeframes_default": [{"unit": "d", "value": 1}]},
     )
     assert pref_resp.status_code == 200
     asset_id = _create_asset(client)
@@ -990,9 +990,9 @@ def test_create_trade_no_chart_timeframes_falls_back_to_user_defaults() -> None:
   data = response.json()["data"]
   assert data["chart_timeframes"] is None
   resolved = data["resolved_chart_timeframes"]
-  # Resolved: 4h (entry) + D1 (user default), sorted h then D.
+  # Resolved: 4h (entry) + 1d (user default), sorted h then d.
   assert len(resolved) == 2
-  assert [(r["unit"], r["value"]) for r in resolved] == [("h", 4), ("D", 1)]
+  assert [(r["unit"], r["value"]) for r in resolved] == [("h", 4), ("d", 1)]
   entry_items = [r for r in resolved if r["is_entry"]]
   assert len(entry_items) == 1
   assert entry_items[0]["unit"] == "h"
@@ -1036,12 +1036,12 @@ def test_put_chart_timeframes_sets_override() -> None:
     trade_id = _create(client, asset_id).json()["data"]["id"]
     response = client.put(
       f"/api/trades/{trade_id}",
-      json={"chart_timeframes": [{"unit": "m", "value": 5}, {"unit": "D", "value": 1}]},
+      json={"chart_timeframes": [{"unit": "m", "value": 5}, {"unit": "d", "value": 1}]},
     )
 
   assert response.status_code == 200
   data = response.json()["data"]
-  assert data["chart_timeframes"] == [{"unit": "m", "value": 5}, {"unit": "D", "value": 1}]
+  assert data["chart_timeframes"] == [{"unit": "m", "value": 5}, {"unit": "d", "value": 1}]
   # Resolved has both entries.
   assert len(data["resolved_chart_timeframes"]) == 2
 
@@ -1081,7 +1081,7 @@ def test_put_chart_timeframes_null_resets_to_user_defaults() -> None:
   with TestClient(app) as client:
     client.patch(
       "/api/preferences",
-      json={"chart_timeframes_default": [{"unit": "D", "value": 1}]},
+      json={"chart_timeframes_default": [{"unit": "d", "value": 1}]},
     )
     asset_id = _create_asset(client)
     trade_id = client.post(
@@ -1105,7 +1105,7 @@ def test_put_chart_timeframes_null_resets_to_user_defaults() -> None:
   resolved = data["resolved_chart_timeframes"]
   units_values = [(r["unit"], r["value"]) for r in resolved]
   assert ("h", 1) in units_values  # entry tf
-  assert ("D", 1) in units_values  # from user defaults
+  assert ("d", 1) in units_values  # from user defaults
   entry_items = [r for r in resolved if r["is_entry"]]
   assert len(entry_items) == 1
   assert entry_items[0]["unit"] == "h"
@@ -1186,7 +1186,7 @@ def test_put_trade_chart_timeframes_invalid_unit_returns_400() -> None:
     trade_id = _create(client, asset_id).json()["data"]["id"]
     response = client.put(
       f"/api/trades/{trade_id}",
-      json={"chart_timeframes": [{"unit": "M", "value": 5}]},
+      json={"chart_timeframes": [{"unit": "x", "value": 5}]},
     )
 
   assert response.status_code == 400
@@ -1244,3 +1244,104 @@ def test_backward_compat_null_chart_timeframes_with_entry_tf_resolves_to_entry_o
   assert resolved[0]["value"] == 15
   assert resolved[0]["is_entry"] is True
   assert resolved[0]["resolution"] == "15m"
+
+
+# ---------------------------------------------------------------------------
+# 18. Timeframe unit casing — normalise then validate (issue #263)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("sent, stored", [("D", "d"), ("W", "w"), ("M", "m"), ("H", "h")])
+def test_create_trade_normalises_timeframe_unit_casing(sent: str, stored: str) -> None:
+  """An uppercase entry timeframe unit is lowercased before it is stored."""
+  with TestClient(app) as client:
+    asset_id = _create_asset(client)
+    response = _create(client, asset_id, timeframe_unit=sent, timeframe_value=1)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["timeframe_unit"] == stored
+
+    trade_id = response.json()["data"]["id"]
+    reread = client.get(f"/api/trades/{trade_id}").json()["data"]
+    assert reread["timeframe_unit"] == stored
+
+
+@pytest.mark.parametrize("bad_unit", ["Minutes", "x", "mo", ""])
+def test_create_trade_unknown_timeframe_unit_returns_400(bad_unit: str) -> None:
+  """A unit outside {m, h, d, w} is rejected with a message naming the units."""
+  with TestClient(app) as client:
+    asset_id = _create_asset(client)
+    response = _create(client, asset_id, timeframe_unit=bad_unit, timeframe_value=1)
+
+  assert response.status_code == 400
+  body = response.json()
+  assert body["data"] is None
+  assert "m, h, d, w" in body["error"]
+
+
+def test_put_trade_normalises_timeframe_unit_casing() -> None:
+  """PUT with an uppercase timeframe unit stores the lowercase form."""
+  with TestClient(app) as client:
+    asset_id = _create_asset(client)
+    trade_id = _create(client, asset_id, timeframe_unit="m", timeframe_value=15).json()["data"]["id"]
+    response = client.put(
+      f"/api/trades/{trade_id}", json={"timeframe_unit": "D", "timeframe_value": 1}
+    )
+
+  assert response.status_code == 200
+  assert response.json()["data"]["timeframe_unit"] == "d"
+
+
+def test_put_trade_unknown_timeframe_unit_returns_400() -> None:
+  """PUT with an unknown unit is rejected and leaves the stored unit untouched."""
+  with TestClient(app) as client:
+    asset_id = _create_asset(client)
+    trade_id = _create(client, asset_id, timeframe_unit="m", timeframe_value=15).json()["data"]["id"]
+    response = client.put(f"/api/trades/{trade_id}", json={"timeframe_unit": "Minutes"})
+
+    assert response.status_code == 400
+    assert "m, h, d, w" in response.json()["error"]
+
+    reread = client.get(f"/api/trades/{trade_id}").json()["data"]
+    assert reread["timeframe_unit"] == "m"
+
+
+def test_put_trade_omitting_timeframe_unit_leaves_it_unchanged() -> None:
+  """A partial update without timeframe_unit must not touch the stored unit."""
+  with TestClient(app) as client:
+    asset_id = _create_asset(client)
+    trade_id = _create(client, asset_id, timeframe_unit="h", timeframe_value=4).json()["data"]["id"]
+    response = client.put(f"/api/trades/{trade_id}", json={"notes": "Updated"})
+
+  assert response.status_code == 200
+  data = response.json()["data"]
+  assert data["timeframe_unit"] == "h"
+  assert data["timeframe_value"] == 4
+
+
+def test_put_trade_null_timeframe_unit_clears_it() -> None:
+  """An explicit null still clears the stored timeframe unit."""
+  with TestClient(app) as client:
+    asset_id = _create_asset(client)
+    trade_id = _create(client, asset_id, timeframe_unit="h", timeframe_value=4).json()["data"]["id"]
+    response = client.put(f"/api/trades/{trade_id}", json={"timeframe_unit": None})
+
+  assert response.status_code == 200
+  assert response.json()["data"]["timeframe_unit"] is None
+
+
+def test_put_trade_normalises_chart_timeframe_unit_casing() -> None:
+  """Chart timeframe overrides are stored with lowercase units too."""
+  with TestClient(app) as client:
+    asset_id = _create_asset(client)
+    trade_id = _create(client, asset_id).json()["data"]["id"]
+    response = client.put(
+      f"/api/trades/{trade_id}",
+      json={"chart_timeframes": [{"unit": "D", "value": 1}, {"unit": "W", "value": 1}]},
+    )
+
+  assert response.status_code == 200
+  assert response.json()["data"]["chart_timeframes"] == [
+    {"unit": "d", "value": 1},
+    {"unit": "w", "value": 1},
+  ]

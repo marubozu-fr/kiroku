@@ -47,25 +47,27 @@ _LEGACY_TIMEFRAME_MS: dict[str, int] = {
   "D1": 24 * 60 * 60 * 1000,
 }
 
-# Millisecond duration of one unit, TradingView casing convention (issue #236):
-# 'm' minutes, 'h' hours, 'D' days, 'W' weeks.
+# Millisecond duration of one timeframe unit (issue #263): 'm' minutes,
+# 'h' hours, 'd' days, 'w' weeks. Units are always lowercase.
 _UNIT_MS: dict[str, int] = {
   "m": 60 * 1000,
   "h": 60 * 60 * 1000,
-  "D": 24 * 60 * 60 * 1000,
-  "W": 7 * 24 * 60 * 60 * 1000,
+  "d": 24 * 60 * 60 * 1000,
+  "w": 7 * 24 * 60 * 60 * 1000,
 }
 
-# A free-form TradingView resolution token: a positive integer followed by a
-# valid unit, e.g. '3m', '12h', '2D', '1W'.
-_TF_TOKEN_RE = re.compile(r"^(\d+)([mhDW])$")
+# A free-form resolution token: a positive integer followed by a valid unit,
+# e.g. '3m', '12h', '2d', '1w'. Matched against the lowercased token so a
+# client still sending the old '1D'/'1W' casing keeps working.
+_TF_TOKEN_RE = re.compile(r"^(\d+)([mhdw])$")
 
 
 def timeframe_to_ms(timeframe: str) -> int:
   """Return the millisecond duration of a resolution token.
 
   Accepts both legacy tokens (M1, M5, M15, H1, H4, D1) and arbitrary
-  TradingView-casing tokens ('{value}{unit}', e.g. '3m', '12h', '2D', '1W').
+  '{value}{unit}' tokens (e.g. '3m', '12h', '2d', '1w'), the latter
+  case-insensitively.
 
   Raises:
     ValueError: when *timeframe* matches neither form, or its value is not a
@@ -73,12 +75,12 @@ def timeframe_to_ms(timeframe: str) -> int:
   """
   if timeframe in _LEGACY_TIMEFRAME_MS:
     return _LEGACY_TIMEFRAME_MS[timeframe]
-  match = _TF_TOKEN_RE.match(timeframe)
+  match = _TF_TOKEN_RE.match(timeframe.lower())
   if match is None:
     raise ValueError(
       f"Unknown timeframe '{timeframe}'. Expected a legacy token "
       f"({', '.join(_LEGACY_TIMEFRAME_MS)}) or a '{{value}}{{unit}}' token "
-      "like '3m', '12h', '2D', '1W'."
+      "like '3m', '12h', '2d', '1w'."
     )
   value = int(match.group(1))
   if value <= 0:
@@ -264,8 +266,8 @@ def aggregate_candles(candles: list[dict], timeframe: str) -> list[dict]:
   Args:
     candles:   List of M1 candle dicts, assumed sorted ascending (sorted
                defensively inside this function).
-    timeframe: A legacy token (M5, M15, H1, H4, D1) or a TradingView-casing
-               token ('{value}{unit}', e.g. '3m', '12h', '2D', '1W').
+    timeframe: A legacy token (M5, M15, H1, H4, D1) or a '{value}{unit}'
+               token (e.g. '3m', '12h', '2d', '1w').
 
   Returns:
     List of aggregated candle dicts sorted ascending.  Returns [] for empty input.

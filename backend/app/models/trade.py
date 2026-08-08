@@ -76,11 +76,13 @@ class TradeCreate(BaseModel):
   notes: Optional[str] = Field(default=None, max_length=2000)
   missed_opportunity: bool = False
   risk_per_trade: Optional[float] = None
+  # Entry timeframe unit. Lowercased and validated against app.constants
+  # .TIMEFRAME_UNITS in trade_service, so only 'm'/'h'/'d'/'w' is stored.
   timeframe_unit: Optional[str] = Field(default=None, max_length=20)
   timeframe_value: Optional[int] = None
   # Per-trade chart timeframe overrides (issue #236). None falls back to the
   # user's chart_timeframes_default; [] means "entry timeframe only". Validated
-  # in trade_service. Each item is {"unit": "m"|"h"|"D"|"W", "value": <int>}.
+  # in trade_service. Each item is {"unit": "m"|"h"|"d"|"w", "value": <int>}.
   chart_timeframes: Optional[list[dict]] = None
   activities: list[TradeActivityCreate] = Field(min_length=1)
   tag_ids: list[int] = Field(default_factory=list)
@@ -98,6 +100,8 @@ class TradeUpdate(BaseModel):
   notes: Optional[str] = Field(default=None, max_length=2000)
   missed_opportunity: Optional[bool] = None
   risk_per_trade: Optional[float] = None
+  # Omitted = leave unchanged (exclude_unset); explicit null = clear the unit.
+  # Any other value is lowercased and validated in trade_service.
   timeframe_unit: Optional[str] = Field(default=None, max_length=20)
   timeframe_value: Optional[int] = None
   # Per-trade chart timeframe overrides (issue #236). Omitted = leave unchanged

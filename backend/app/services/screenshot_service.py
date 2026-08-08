@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from fastapi import UploadFile
 
+from app.constants import normalize_timeframe_unit
 from app.database import SCREENSHOTS_DIR
 from app.errors import NotFoundError, ValidationError
 from app.repositories import trade_repository
@@ -25,9 +26,6 @@ EXTENSION_CONTENT_TYPES: dict[str, str] = {
 }
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
 
-# Timeframe units accepted on upload: (m)inutes, (h)ours, (d)ays, (w)eeks.
-# Mirrors the trade-level timeframe units used on the frontend.
-TIMEFRAME_UNITS: frozenset[str] = frozenset({"m", "h", "d", "w"})
 MAX_LABEL_LENGTH = 200
 
 
@@ -77,8 +75,8 @@ async def upload_screenshot(
   if await trade_repository.get_trade_by_id(trade_id) is None:
     raise ScreenshotTradeNotFoundError(f"Trade {trade_id} not found")
 
-  if timeframe_unit not in TIMEFRAME_UNITS:
-    raise ValidationError("Timeframe unit must be one of: m, h, d, w")
+  # Normalise before validating so an older client sending 'D' still uploads.
+  timeframe_unit = normalize_timeframe_unit(timeframe_unit)
   if timeframe_value <= 0:
     raise ValidationError("Timeframe value must be a positive integer")
 

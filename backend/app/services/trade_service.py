@@ -2,6 +2,7 @@ import shutil
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from app.constants import normalize_timeframe_unit
 from app.database import SCREENSHOTS_DIR, database
 from app.errors import NotFoundError
 from app.models.trade import TradeCreate, TradeUpdate
@@ -207,11 +208,20 @@ async def create_trade(payload: TradeCreate) -> dict[str, Any]:
   await _validate_related_entities(payload.asset_id, payload.tag_ids, payload.emotion_ids)
 
   # Validate the per-trade chart timeframe override when provided (None falls
-  # back to the user's defaults; [] charts only the entry timeframe).
-  if payload.chart_timeframes is not None:
+  # back to the user's defaults; [] charts only the entry timeframe). The
+  # normalised list is what gets stored (issue #263).
+  chart_timeframes = payload.chart_timeframes
+  if chart_timeframes is not None:
     from app.services import chart_service
 
-    chart_service.validate_chart_timeframes(payload.chart_timeframes)
+    chart_timeframes = chart_service.validate_chart_timeframes(chart_timeframes)
+
+  # Entry timeframe: lowercase and validate before storing. None = not set.
+  timeframe_unit = (
+    normalize_timeframe_unit(payload.timeframe_unit)
+    if payload.timeframe_unit is not None
+    else None
+  )
 
   # Convert activity models to plain dicts so _compute_metrics can mutate them.
   activities = [a.model_dump() for a in payload.activities]
@@ -224,9 +234,9 @@ async def create_trade(payload: TradeCreate) -> dict[str, Any]:
     "notes": payload.notes,
     "missed_opportunity": payload.missed_opportunity,
     "risk_per_trade": payload.risk_per_trade,
-    "timeframe_unit": payload.timeframe_unit,
+    "timeframe_unit": timeframe_unit,
     "timeframe_value": payload.timeframe_value,
-    "chart_timeframes": payload.chart_timeframes,
+    "chart_timeframes": chart_timeframes,
     "status": metrics["status"],
     "direction": metrics["direction"],
     "trade_date": metrics["trade_date"],
@@ -258,10 +268,18 @@ async def update_trade(trade_id: int, payload: TradeUpdate) -> dict[str, Any]:
   # Validate the chart timeframe override when the client sent a list. An
   # explicit null (reset to defaults) or [] (entry-only) skips validation; both
   # are valid and handled by the repository (null -> SQL NULL, [] -> '[]').
+  # The normalised list replaces the raw one so only lowercase units are stored.
   if updates.get("chart_timeframes") is not None:
     from app.services import chart_service
 
-    chart_service.validate_chart_timeframes(updates["chart_timeframes"])
+    updates["chart_timeframes"] = chart_service.validate_chart_timeframes(
+      updates["chart_timeframes"]
+    )
+
+  # Entry timeframe: an omitted key stays omitted (partial update), an explicit
+  # null still clears the column, anything else is lowercased and validated.
+  if updates.get("timeframe_unit") is not None:
+    updates["timeframe_unit"] = normalize_timeframe_unit(updates["timeframe_unit"])
 
   # Separate junction/activity fields from scalar trade fields.
   new_activities_raw: Optional[list[dict[str, Any]]] = None

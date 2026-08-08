@@ -364,6 +364,24 @@ def test_statistics_timeframe_filter_and_available() -> None:
   assert m15["statistics"]["total_pnl"] == pytest.approx(2.0)
 
 
+def test_statistics_timeframe_filter_matches_normalised_units() -> None:
+  """Units sent uppercase are stored lowercase, so one token covers both trades.
+
+  Before issue #263 a 'D' unit was stored verbatim, so the available-filters
+  list offered '1D' and '1d' as two separate options for the same timeframe.
+  """
+  with TestClient(app) as client:
+    asset_id = _create_asset(client)
+    _trade(client, asset_id, "2024-01-10", 120.0, timeframe_unit="D", timeframe_value=1)
+    _trade(client, asset_id, "2024-02-10", 110.0, timeframe_unit="d", timeframe_value=1)
+
+    data = _stats(client)
+    daily = _stats(client, "?entry_timeframe=1d")
+
+  assert data["available_filters"]["timeframes"] == ["1d"]
+  assert daily["statistics"]["total_trades"] == 2
+
+
 # ---------------------------------------------------------------------------
 # 11. P&L and duration range filters
 # ---------------------------------------------------------------------------

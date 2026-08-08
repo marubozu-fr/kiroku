@@ -207,8 +207,8 @@ relational model replacing TraderPro's JSON file storage.
 | id | INTEGER PK | autoincrement |
 | trade_id | INTEGER FK | -> trades.id, ON DELETE CASCADE |
 | filename | TEXT NOT NULL | stored in data/screenshots/ |
-| timeframe_unit | TEXT | M, H, D, W |
-| timeframe_value | INTEGER | e.g. 15 for M15 |
+| timeframe_unit | TEXT | m, h, d, w — always lowercase (issue #263) |
+| timeframe_value | INTEGER | e.g. 15 for 15m |
 | created_at | TEXT | |
 
 ## Acceptance criteria
