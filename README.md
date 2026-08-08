@@ -59,7 +59,7 @@ npm install -g pnpm
 ## Quick Start
 
 ```bash
-git clone --branch v0.7.0 --depth 1 https://github.com/marubozu-fr/kiroku.git
+git clone --branch v0.8.0 --depth 1 https://github.com/marubozu-fr/kiroku.git
 cd kiroku
 make start
 ```
@@ -84,7 +84,7 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 ```bash
 git clone https://github.com/marubozu-fr/kiroku.git
 cd kiroku
-git checkout v0.7.0
+git checkout v0.8.0
 make start
 ```
 
@@ -92,16 +92,29 @@ Stable versions are listed on the [Releases](https://github.com/marubozu-fr/kiro
 
 ## Updating
 
+> [!IMPORTANT]
+> **Back up `backend/data/kiroku.db` before updating to v0.8.0.**
+> This version rewrites the timeframe units stored in your existing data on
+> first startup. The migration is automatic and irreversible — see the
+> [CHANGELOG](CHANGELOG.md#080---2026-08-08) for details.
+>
+> ```bash
+> cp backend/data/kiroku.db backend/data/kiroku.db.bak
+> ```
+>
+> You can also use Settings → Platform → Backup.
+
 ```bash
 git fetch --tags
-git checkout v0.7.0
+git checkout v0.8.0
 make install
 make start
 ```
 
 Your data (trades, screenshots, settings) is stored in `backend/data/` which
-is not tracked by git — updates never touch your data. Schema migrations, if
-any, are applied automatically on startup.
+is not tracked by git — updates never remove your data. Schema migrations, and
+occasionally data migrations like the one in v0.8.0, are applied automatically
+on startup.
 
 ## Custom hostname (optional)
 
