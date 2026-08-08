@@ -64,6 +64,7 @@ const asset: Asset = {
   name: 'EUR',
   category: 'Forex',
   currency: 'USD',
+  massive_ticker: null,
   is_active: true,
   created_at: null,
   updated_at: null,
