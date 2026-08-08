@@ -128,6 +128,11 @@ interface StubOptions {
    * (or a missing index once the array is exhausted) means that call succeeds.
    */
   screenshotUploadErrors?: (string | null)[]
+  /**
+   * Awaited before every screenshot upload resolves, so a test can hold a
+   * submit in flight and inspect the form while `submitting` is true (#267).
+   */
+  screenshotUploadGate?: Promise<void>
 }
 
 /**
@@ -146,6 +151,7 @@ function stubApi({
   entryTimeframeValueDefault = null,
   chartTimeframesWarningThreshold = 8,
   screenshotUploadErrors,
+  screenshotUploadGate,
 }: StubOptions = {}) {
   let screenshotUploadCount = 0
   const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
@@ -170,6 +176,7 @@ function stubApi({
     if (method === 'POST' && input.includes('/screenshots')) {
       const callIndex = screenshotUploadCount
       screenshotUploadCount += 1
+      await screenshotUploadGate
       const error = screenshotUploadErrors?.[callIndex] ?? null
       if (error) {
         return jsonResponse(null, { ok: false, status: 400, error })
@@ -1095,51 +1102,57 @@ describe('TradeFormPage — entry timeframe default (#238)', () => {
 // Per-file screenshot upload errors (#257)
 // ---------------------------------------------------------------------------
 
+/**
+ * jsdom does not implement `URL.createObjectURL` — stub it (and its revoke
+ * counterpart) with a unique URL per call, since staged screenshot cards are
+ * keyed by `shot.url`.
+ */
+function stubObjectUrls() {
+  let counter = 0
+  const createObjectURL = vi.fn(() => `blob:mock-${counter++}`)
+  const revokeObjectURL = vi.fn()
+  Object.assign(URL, { createObjectURL, revokeObjectURL })
+  return { createObjectURL, revokeObjectURL }
+}
+
+/** The hidden input rendered by Mantine's FileButton. */
+function fileInput(container: HTMLElement) {
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')
+  assertDefined(input)
+  return input
+}
+
+/** Stage `files` through the hidden input rendered by Mantine's FileButton. */
+function stageFiles(container: HTMLElement, files: File[]) {
+  fireEvent.change(fileInput(container), { target: { files } })
+}
+
+/**
+ * Fill the required timeframe (value + unit) for every staged screenshot
+ * card, in staging order — submit is blocked otherwise.
+ */
+async function fillStagedTimeframes(count: number) {
+  const removeButtons = await screen.findAllByRole('button', { name: 'Remove screenshot' })
+  expect(removeButtons).toHaveLength(count)
+  for (const button of removeButtons) {
+    const card = button.closest<HTMLElement>('[class*="mantine-Card-root"]')
+    assertDefined(card)
+    const scoped = within(card)
+    fireEvent.change(scoped.getByLabelText('Timeframe value'), { target: { value: '15' } })
+    fireEvent.click(scoped.getByLabelText('Timeframe unit'))
+    fireEvent.click(await screen.findByRole('option', { name: 'Minutes' }))
+  }
+}
+
+/** POSTs made to a trade's screenshots sub-resource. */
+function screenshotPosts(fetchMock: ReturnType<typeof stubApi>) {
+  return fetchMock.mock.calls.filter(
+    ([input, init]: [string, RequestInit?]) =>
+      (init?.method ?? 'GET') === 'POST' && input.includes('/screenshots'),
+  )
+}
+
 describe('TradeFormPage — per-file screenshot upload errors (#257)', () => {
-  /**
-   * jsdom does not implement `URL.createObjectURL` — stub it (and its revoke
-   * counterpart) with a unique URL per call, since staged screenshot cards are
-   * keyed by `shot.url`.
-   */
-  function stubObjectUrls() {
-    let counter = 0
-    const createObjectURL = vi.fn(() => `blob:mock-${counter++}`)
-    const revokeObjectURL = vi.fn()
-    Object.assign(URL, { createObjectURL, revokeObjectURL })
-    return { createObjectURL, revokeObjectURL }
-  }
-
-  /** Stage `files` through the hidden input rendered by Mantine's FileButton. */
-  function stageFiles(container: HTMLElement, files: File[]) {
-    const input = container.querySelector<HTMLInputElement>('input[type="file"]')
-    assertDefined(input)
-    fireEvent.change(input, { target: { files } })
-  }
-
-  /**
-   * Fill the required timeframe (value + unit) for every staged screenshot
-   * card, in staging order — submit is blocked otherwise.
-   */
-  async function fillStagedTimeframes(count: number) {
-    const removeButtons = await screen.findAllByRole('button', { name: 'Remove screenshot' })
-    expect(removeButtons).toHaveLength(count)
-    for (const button of removeButtons) {
-      const card = button.closest<HTMLElement>('[class*="mantine-Card-root"]')
-      assertDefined(card)
-      const scoped = within(card)
-      fireEvent.change(scoped.getByLabelText('Timeframe value'), { target: { value: '15' } })
-      fireEvent.click(scoped.getByLabelText('Timeframe unit'))
-      fireEvent.click(await screen.findByRole('option', { name: 'Minutes' }))
-    }
-  }
-
-  /** POSTs made to a trade's screenshots sub-resource. */
-  function screenshotPosts(fetchMock: ReturnType<typeof stubApi>) {
-    return fetchMock.mock.calls.filter(
-      ([input, init]: [string, RequestInit?]) =>
-        (init?.method ?? 'GET') === 'POST' && input.includes('/screenshots'),
-    )
-  }
 
   /** POST/PUT requests that create or update a trade itself (never screenshots). */
   function tradeSaves(fetchMock: ReturnType<typeof stubApi>) {
@@ -1276,5 +1289,63 @@ describe('TradeFormPage — per-file screenshot upload errors (#257)', () => {
 
     await waitFor(() => expect(screenshotPosts(fetchMock)).toHaveLength(1))
     expect(await screen.findByText('Trade detail')).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Screenshot inputs frozen during submit (#267)
+// ---------------------------------------------------------------------------
+
+describe('TradeFormPage — screenshot inputs during submit (#267)', () => {
+  /** The staged screenshot card, located from its remove button. */
+  function stagedCard() {
+    const button = screen.getByRole('button', { name: 'Remove screenshot' })
+    const card = button.closest<HTMLElement>('[class*="mantine-Card-root"]')
+    assertDefined(card)
+    return { card: within(card), removeButton: button }
+  }
+
+  it('freezes the screenshot inputs while a submit is in flight and thaws them after', async () => {
+    stubObjectUrls()
+    let releaseUpload = () => {}
+    const gate = new Promise<void>((resolve) => {
+      releaseUpload = resolve
+    })
+    // The upload fails once released, so the form stays mounted and the
+    // re-enabled state is observable (a success would navigate away).
+    const fetchMock = stubApi({
+      screenshotUploadErrors: ['File too large'],
+      screenshotUploadGate: gate,
+    })
+    const { container } = renderNew()
+
+    await screen.findByText('New trade')
+    fillRequired()
+    stageFiles(container, [new File(['a'], 'a.png', { type: 'image/png' })])
+    await fillStagedTimeframes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create trade' }))
+
+    // In flight: the upload has been issued but is held by the gate.
+    await waitFor(() => expect(screenshotPosts(fetchMock)).toHaveLength(1))
+    const inFlight = stagedCard()
+    expect(fileInput(container)).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add screenshots' })).toBeDisabled()
+    expect(inFlight.card.getByLabelText('Timeframe value')).toBeDisabled()
+    expect(inFlight.card.getByLabelText('Timeframe unit')).toBeDisabled()
+    expect(inFlight.card.getByLabelText('Label (optional)')).toBeDisabled()
+    expect(inFlight.removeButton).toBeDisabled()
+
+    releaseUpload()
+
+    // Settled (partial failure): everything is interactive again.
+    expect(await screen.findByText('File too large')).toBeInTheDocument()
+    const settled = stagedCard()
+    await waitFor(() => expect(fileInput(container)).not.toBeDisabled())
+    expect(screen.getByRole('button', { name: 'Add screenshots' })).not.toBeDisabled()
+    expect(settled.card.getByLabelText('Timeframe value')).not.toBeDisabled()
+    expect(settled.card.getByLabelText('Timeframe unit')).not.toBeDisabled()
+    expect(settled.card.getByLabelText('Label (optional)')).not.toBeDisabled()
+    expect(settled.removeButton).not.toBeDisabled()
   })
 })

@@ -1383,11 +1383,16 @@ export function TradeFormPage() {
                     multiple
                     accept="image/png,image/jpeg,image/webp"
                     onChange={handleAddFiles}
+                    disabled={submitting}
+                    // FileButton's own `disabled` only guards the trigger click;
+                    // disable the hidden input too so no file can be staged.
+                    inputProps={{ disabled: submitting }}
                   >
                     {(props) => (
                       <Button
                         {...props}
                         variant="default"
+                        disabled={submitting}
                         leftSection={<IconUpload size={16} />}
                       >
                         {t('trade.form.screenshots.add')}
@@ -1459,6 +1464,7 @@ export function TradeFormPage() {
                                     min={1}
                                     allowDecimal={false}
                                     value={shot.timeframe_value}
+                                    disabled={submitting}
                                     onChange={(value) =>
                                       updateStaged(index, { timeframe_value: value })
                                     }
@@ -1478,6 +1484,7 @@ export function TradeFormPage() {
                                       label: t(`trade.form.timeframe_units.${unit}`),
                                     }))}
                                     value={shot.timeframe_unit}
+                                    disabled={submitting}
                                     onChange={(value) =>
                                       updateStaged(index, { timeframe_unit: value })
                                     }
@@ -1493,6 +1500,7 @@ export function TradeFormPage() {
                                 aria-label={t('trade.form.screenshots.label_label')}
                                 placeholder={t('trade.form.screenshots.label_placeholder')}
                                 value={shot.label}
+                                disabled={submitting}
                                 onChange={(event) =>
                                   updateStaged(index, { label: event.currentTarget.value })
                                 }
@@ -1508,6 +1516,7 @@ export function TradeFormPage() {
                               color="red"
                               size="sm"
                               aria-label={t('trade.form.screenshots.remove')}
+                              disabled={submitting}
                               onClick={() => removeStagedFile(index)}
                             >
                               <IconX size={14} />
