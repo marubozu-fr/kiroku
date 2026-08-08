@@ -114,6 +114,7 @@ interface StagedScreenshot {
   timeframe_unit: string | null
   timeframe_value: number | string
   label: string
+  error: string | null
 }
 
 function emptyRow(): ExecutionRow {
@@ -169,6 +170,8 @@ export function TradeFormPage() {
   const [removedScreenshotIds, setRemovedScreenshotIds] = useState<number[]>([])
   // Surface per-screenshot timeframe errors only after a submit attempt.
   const [showScreenshotErrors, setShowScreenshotErrors] = useState(false)
+  // Summary of a partial screenshot upload/delete failure on the last submit.
+  const [screenshotError, setScreenshotError] = useState<string | null>(null)
   // Prefill the form from the loaded trade exactly once (edit mode). A ref
   // avoids re-triggering the effect and keeps user edits from being clobbered.
   const prefilled = useRef(false)
@@ -192,6 +195,9 @@ export function TradeFormPage() {
   const [addTfValue, setAddTfValue] = useState<number | string>('')
   const [addTfUnit, setAddTfUnit] = useState<string | null>(null)
   const chartTfInit = useRef(false)
+  // Id of the trade created by an earlier submit in this session. A retry after
+  // a partial screenshot failure must update it, never create a duplicate.
+  const savedTradeIdRef = useRef<number | null>(null)
 
   const form = useForm<TradeFormValues>({
     initialValues: {
@@ -546,6 +552,7 @@ export function TradeFormPage() {
           timeframe_unit: null,
           timeframe_value: '',
           label: '',
+          error: null,
         })),
       ])
     }
@@ -608,6 +615,10 @@ export function TradeFormPage() {
     }
   }
 
+  // Mantine's form.onSubmit only invokes the wrapped callback from a real
+  // submit event, never during render, so reading/writing savedTradeIdRef
+  // inside it is safe.
+  // eslint-disable-next-line react-hooks/refs
   const handleSubmit = form.onSubmit(async (values) => {
     if (exitExceedsEntry) {
       const message = t('trade.form.validation.exit_exceeds_entry')
@@ -626,6 +637,11 @@ export function TradeFormPage() {
       return
     }
     setSubmitError(null)
+    // Clear the previous attempt's screenshot errors up front, otherwise a
+    // retry keeps the old alert and per-card messages on screen for the whole
+    // request and a retry that fails identically looks like nothing happened.
+    setScreenshotError(null)
+    setStaged((current) => current.map((shot) => ({ ...shot, error: null })))
     setSubmitting(true)
 
     const activities = [
@@ -673,26 +689,68 @@ export function TradeFormPage() {
     }
 
     try {
-      const saved = isEdit
-        ? await tradesApi.update(tradeId, payload)
+      const targetId = isEdit ? tradeId : savedTradeIdRef.current
+      const saved = targetId !== null
+        ? await tradesApi.update(targetId, payload)
         : await tradesApi.create(payload)
+      savedTradeIdRef.current = saved.id
 
-      // Apply screenshot changes against the saved trade id.
-      try {
-        for (const screenshotId of removedScreenshotIds) {
+      // Apply screenshot changes per item so one failure never blocks the rest.
+      const failedDeletions: number[] = []
+      for (const screenshotId of removedScreenshotIds) {
+        try {
           await tradesApi.removeScreenshot(screenshotId)
+        } catch {
+          failedDeletions.push(screenshotId)
         }
-        for (const shot of staged) {
-          await tradesApi.uploadScreenshot(saved.id, shot.file, {
+      }
+      setRemovedScreenshotIds(failedDeletions)
+
+      const uploaded: TradeScreenshot[] = []
+      const stillStaged: StagedScreenshot[] = []
+      for (const shot of staged) {
+        try {
+          const created = await tradesApi.uploadScreenshot(saved.id, shot.file, {
             timeframe_unit: shot.timeframe_unit as string,
             timeframe_value: Number(shot.timeframe_value),
             label: shot.label.trim() === '' ? null : shot.label.trim(),
           })
+          uploaded.push(created)
+          URL.revokeObjectURL(shot.url)
+        } catch (cause) {
+          // ApiError.message carries the API's `error` field — show it verbatim.
+          const message =
+            cause instanceof Error ? cause.message : t('trade.form.notify.save_error')
+          stillStaged.push({ ...shot, error: message })
         }
-      } catch {
-        notifyError(t('trade.form.screenshots.upload_error'))
+      }
+      if (uploaded.length > 0) {
+        setExistingScreenshots((current) => [...current, ...uploaded])
+      }
+      setStaged(stillStaged)
+
+      if (stillStaged.length > 0 || failedDeletions.length > 0) {
+        // Stay on the form: the trade is saved but the failed files are only in
+        // memory here. Navigating would drop them and force a full re-selection.
+        const parts: string[] = []
+        if (stillStaged.length > 0) {
+          parts.push(
+            t('trade.form.screenshots.upload_partial_error', {
+              failed: stillStaged.length,
+              total: staged.length,
+            }),
+          )
+        }
+        if (failedDeletions.length > 0) {
+          parts.push(t('trade.form.screenshots.delete_error'))
+        }
+        const message = parts.join(' ')
+        setScreenshotError(message)
+        notifyError(message)
+        return
       }
 
+      setScreenshotError(null)
       notifySuccess(isEdit ? t('trade.form.notify.updated') : t('trade.form.notify.created'))
       navigate(`/journal/${saved.id}`)
     } catch (cause) {
@@ -1316,6 +1374,11 @@ export function TradeFormPage() {
                   {t('trade.form.sections.screenshots')}
                 </Title>
                 <Stack gap="md">
+                  {screenshotError && (
+                    <Alert color="orange" icon={<IconAlertTriangle size={20} />}>
+                      {screenshotError}
+                    </Alert>
+                  )}
                   <FileButton
                     multiple
                     accept="image/png,image/jpeg,image/webp"
@@ -1434,6 +1497,11 @@ export function TradeFormPage() {
                                   updateStaged(index, { label: event.currentTarget.value })
                                 }
                               />
+                              {shot.error && (
+                                <Text size="xs" c="red">
+                                  {shot.error}
+                                </Text>
+                              )}
                             </Stack>
                             <ActionIcon
                               variant="subtle"

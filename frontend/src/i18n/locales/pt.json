@@ -830,7 +830,8 @@
         "label_placeholder": "ex. Confirmação do setup",
         "timeframe_required": "Adicione um timeframe a cada captura",
         "invalid_file": "Alguns ficheiros foram ignorados: apenas JPG, PNG e WebP até 5 MB são permitidos.",
-        "upload_error": "O trade foi guardado mas algumas capturas não puderam ser enviadas."
+        "upload_partial_error": "{{failed}} de {{total}} capturas não puderam ser enviadas. Continuam listadas abaixo — corrija o problema e guarde novamente.",
+        "delete_error": "Não foi possível eliminar algumas capturas."
       },
       "emotions_nudge": {
         "message": "Ainda não há emoções configuradas. Importe o nosso conjunto inicial para começar, ou adicione as suas nas Definições.",
