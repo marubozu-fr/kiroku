@@ -16,6 +16,7 @@ const asset: Asset = {
   name: 'EUR',
   category: 'Forex',
   currency: 'USD',
+  massive_ticker: null,
   is_active: true,
   created_at: null,
   updated_at: null,
@@ -46,6 +47,8 @@ function makeTrade(overrides: Partial<TradeDetail> = {}): TradeDetail {
     tags: [],
     emotions: [],
     screenshots: [],
+    chart_timeframes: [],
+    resolved_chart_timeframes: [],
     ...overrides,
   }
 }
