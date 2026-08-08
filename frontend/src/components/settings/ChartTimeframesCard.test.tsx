@@ -53,7 +53,7 @@ describe('ChartTimeframesCard', () => {
     stubFetch({
       prefs: preferences({
         chart_timeframes_default: [
-          { value: 1, unit: 'D' },
+          { value: 1, unit: 'd' },
           { value: 15, unit: 'm' },
           { value: 4, unit: 'h' },
         ],
@@ -62,8 +62,8 @@ describe('ChartTimeframesCard', () => {
     renderWithProviders(<ChartTimeframesCard />)
 
     await screen.findByText('15m')
-    const chips = screen.getAllByText(/^\d+[mhDW]$/).map((node) => node.textContent)
-    expect(chips).toEqual(['15m', '4h', '1D'])
+    const chips = screen.getAllByText(/^\d+[mhdw]$/).map((node) => node.textContent)
+    expect(chips).toEqual(['15m', '4h', '1d'])
     expect(screen.getByText('3 timeframes')).toBeInTheDocument()
   })
 

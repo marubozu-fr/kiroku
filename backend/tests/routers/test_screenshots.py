@@ -118,6 +118,19 @@ def test_upload_requires_timeframe() -> None:
   assert response.status_code == 422, response.text
 
 
+def test_upload_normalises_timeframe_unit_casing() -> None:
+  """An uppercase unit ('D') uploads and is stored lowercase (issue #263)."""
+  with TestClient(app) as client:
+    trade_id = _create_trade(client)
+    response = _upload(client, trade_id, data={"timeframe_unit": "D", "timeframe_value": "1"})
+
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["timeframe_unit"] == "d"
+
+    stored = client.get(f"/api/trades/{trade_id}/screenshots").json()["data"]
+    assert stored[0]["timeframe_unit"] == "d"
+
+
 def test_upload_rejects_unknown_timeframe_unit() -> None:
   with TestClient(app) as client:
     trade_id = _create_trade(client)

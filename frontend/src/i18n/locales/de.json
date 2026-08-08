@@ -796,8 +796,8 @@
       "timeframe_units": {
         "m": "Minuten",
         "h": "Stunden",
-        "D": "Tage",
-        "W": "Wochen"
+        "d": "Tage",
+        "w": "Wochen"
       },
       "validation": {
         "asset_required": "Asset ist erforderlich",

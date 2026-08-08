@@ -118,8 +118,11 @@ def filter_trades(trades: list[dict[str, Any]], f: TradeFilters) -> list[dict[st
     if f.directions and (t.get("direction") or "").lower() not in f.directions:
       continue
     if f.timeframes:
+      # Stored units are always lowercase (issue #263), so the token built from
+      # a trade needs no further normalisation; the query param is lowercased
+      # in build_trade_filters.
       token = _timeframe_token(t)
-      if token is None or token.lower() not in f.timeframes:
+      if token is None or token not in f.timeframes:
         continue
     if f.tag_ids:
       trade_tags = set(t.get("tag_ids", []))

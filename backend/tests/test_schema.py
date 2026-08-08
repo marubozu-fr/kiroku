@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sqlite3
 from pathlib import Path
 
@@ -390,66 +391,148 @@ def test_migration_adds_chart_timeframe_columns(
   assert row[2] is None
 
 
-def test_migration_normalises_timeframe_unit_casing(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-  # Legacy trades and trade_screenshots rows with lowercase 'd' or 'w'
-  # timeframe units must be migrated to 'D'/'W' (TradingView casing, issue
-  # #235). Lowercase 'm' and 'h' must be left untouched. Idempotent.
-  db_path = tmp_path / "kiroku.db"
-  monkeypatch.setattr(database, "DB_PATH", db_path)
-
+def _legacy_timeframe_database(db_path: Path) -> None:
+  """Create trades, trade_screenshots and user_preferences with mixed casing."""
   connection = sqlite3.connect(db_path)
   connection.execute(
     "CREATE TABLE trades ("
     "id INTEGER PRIMARY KEY, status TEXT NOT NULL, "
     "account_type TEXT NOT NULL DEFAULT 'live', "
-    "timeframe_unit TEXT, timeframe_value INTEGER)"
+    "timeframe_unit TEXT, timeframe_value INTEGER, chart_timeframes TEXT)"
   )
   connection.execute(
     "CREATE TABLE trade_screenshots ("
     "id INTEGER PRIMARY KEY, trade_id INTEGER, filename TEXT, "
     "timeframe_unit TEXT, timeframe_value INTEGER, created_at TEXT)"
   )
+  connection.execute(
+    "CREATE TABLE user_preferences ("
+    "id INTEGER PRIMARY KEY CHECK (id = 1), "
+    "risk_per_trade_default REAL NOT NULL DEFAULT 1.0, "
+    "chart_timeframes_default TEXT NOT NULL DEFAULT '[]', "
+    "entry_timeframe_unit_default TEXT, "
+    "entry_timeframe_value_default INTEGER)"
+  )
   connection.executemany(
-    "INSERT INTO trades (id, status, timeframe_unit) VALUES (?, 'closed', ?)",
-    [(1, "d"), (2, "w"), (3, "m"), (4, "h"), (5, None)],
+    "INSERT INTO trades (id, status, timeframe_unit, chart_timeframes) "
+    "VALUES (?, 'closed', ?, ?)",
+    [
+      (1, "D", None),
+      (2, "W", None),
+      (3, "M", None),
+      (4, "h", None),
+      (5, None, None),
+      (6, "m", '[{"unit": "D", "value": 1}, {"unit": "m", "value": 15}]'),
+      (7, "m", "not json"),
+    ],
   )
   connection.executemany(
     "INSERT INTO trade_screenshots (id, trade_id, filename, timeframe_unit) "
     "VALUES (?, ?, 'a.png', ?)",
-    [(1, 1, "d"), (2, 2, "w"), (3, 3, "h")],
+    [(1, 1, "D"), (2, 2, "W"), (3, 3, "h")],
+  )
+  connection.execute(
+    "INSERT INTO user_preferences "
+    "(id, chart_timeframes_default, entry_timeframe_unit_default) "
+    "VALUES (1, '[{\"unit\": \"W\", \"value\": 1}]', 'D')"
   )
   connection.commit()
   connection.close()
 
-  asyncio.run(apply_migrations())
-  # Idempotent: re-migrated rows have no 'd'/'w' left so the second run is a
-  # no-op and must not raise.
-  asyncio.run(apply_migrations())
 
+def _timeframe_units(db_path: Path) -> dict[str, object]:
+  """Read back every stored timeframe unit after a migration run."""
   connection = sqlite3.connect(db_path)
-  trade_units = {
-    row[0]: row[1]
-    for row in connection.execute("SELECT id, timeframe_unit FROM trades").fetchall()
+  trades = {
+    row[0]: (row[1], row[2])
+    for row in connection.execute(
+      "SELECT id, timeframe_unit, chart_timeframes FROM trades"
+    ).fetchall()
   }
-  screenshot_units = {
+  screenshots = {
     row[0]: row[1]
     for row in connection.execute(
       "SELECT id, timeframe_unit FROM trade_screenshots"
     ).fetchall()
   }
+  preferences = connection.execute(
+    "SELECT chart_timeframes_default, entry_timeframe_unit_default "
+    "FROM user_preferences WHERE id = 1"
+  ).fetchone()
+  connection.close()
+  return {"trades": trades, "screenshots": screenshots, "preferences": preferences}
+
+
+def test_migration_normalises_timeframe_unit_casing(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  # Every stored timeframe unit must be lowercased (issue #263): the 'D'/'W'
+  # TradingView casing from issue #235, the 'M'/'H' units imported from
+  # TraderPro, and the units nested in the chart-timeframes JSON columns.
+  # Already-lowercase rows, NULLs and malformed JSON are left untouched.
+  db_path = tmp_path / "kiroku.db"
+  monkeypatch.setattr(database, "DB_PATH", db_path)
+  _legacy_timeframe_database(db_path)
+
+  asyncio.run(apply_migrations())
+  state = _timeframe_units(db_path)
+
+  assert state["trades"][1][0] == "d"
+  assert state["trades"][2][0] == "w"
+  assert state["trades"][3][0] == "m"
+  assert state["trades"][4][0] == "h"
+  assert state["trades"][5][0] is None
+  assert json.loads(state["trades"][6][1]) == [
+    {"unit": "d", "value": 1},
+    {"unit": "m", "value": 15},
+  ]
+  # Malformed JSON is skipped rather than raising.
+  assert state["trades"][7][1] == "not json"
+  assert state["screenshots"] == {1: "d", 2: "w", 3: "h"}
+  assert json.loads(state["preferences"][0]) == [{"unit": "w", "value": 1}]
+  assert state["preferences"][1] == "d"
+
+
+def test_migration_normalises_timeframe_unit_casing_is_idempotent(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  # Running the migration twice must leave the database exactly as the first
+  # run did: the second pass matches no row and must not raise.
+  db_path = tmp_path / "kiroku.db"
+  monkeypatch.setattr(database, "DB_PATH", db_path)
+  _legacy_timeframe_database(db_path)
+
+  asyncio.run(apply_migrations())
+  after_first = _timeframe_units(db_path)
+  asyncio.run(apply_migrations())
+  after_second = _timeframe_units(db_path)
+
+  assert after_first == after_second
+
+
+def test_migration_timeframe_casing_is_noop_on_clean_database(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  # An already-lowercase database must come out byte-for-byte unchanged.
+  db_path = tmp_path / "kiroku.db"
+  monkeypatch.setattr(database, "DB_PATH", db_path)
+
+  connection = sqlite3.connect(db_path)
+  connection.executescript(SCHEMA_PATH.read_text())
+  connection.execute(
+    "INSERT INTO trades (id, status, timeframe_unit, chart_timeframes) "
+    "VALUES (1, 'closed', 'd', '[{\"unit\": \"w\", \"value\": 1}]')"
+  )
+  connection.execute(
+    "UPDATE user_preferences SET entry_timeframe_unit_default = 'h', "
+    "chart_timeframes_default = '[{\"unit\": \"m\", \"value\": 15}]' WHERE id = 1"
+  )
+  connection.commit()
   connection.close()
 
-  # Lowercase 'd' → 'D', 'w' → 'W'; 'm' and 'h' are untouched; NULL stays NULL.
-  assert trade_units[1] == "D"
-  assert trade_units[2] == "W"
-  assert trade_units[3] == "m"
-  assert trade_units[4] == "h"
-  assert trade_units[5] is None
-  assert screenshot_units[1] == "D"
-  assert screenshot_units[2] == "W"
-  assert screenshot_units[3] == "h"
+  before = _timeframe_units(db_path)
+  asyncio.run(apply_migrations())
+  assert _timeframe_units(db_path) == before
 
 
 def test_pool_enforces_foreign_keys(

@@ -147,7 +147,7 @@ def test_patch_preferences_rejects_invalid_min_impact() -> None:
 
 def test_patch_chart_timeframes_valid_list() -> None:
   """PATCH with a valid chart_timeframes_default list → 200, round-trips on GET."""
-  tfs = [{"unit": "m", "value": 15}, {"unit": "h", "value": 4}, {"unit": "D", "value": 1}]
+  tfs = [{"unit": "m", "value": 15}, {"unit": "h", "value": 4}, {"unit": "d", "value": 1}]
   with TestClient(app) as client:
     response = client.patch("/api/preferences", json={"chart_timeframes_default": tfs})
     assert response.status_code == 200
@@ -158,12 +158,12 @@ def test_patch_chart_timeframes_valid_list() -> None:
 
 
 def test_patch_chart_timeframes_accepts_all_valid_units() -> None:
-  """All four valid units (m, h, D, W) are accepted."""
+  """All four valid units (m, h, d, w) are accepted."""
   tfs = [
     {"unit": "m", "value": 1},
     {"unit": "h", "value": 1},
-    {"unit": "D", "value": 1},
-    {"unit": "W", "value": 1},
+    {"unit": "d", "value": 1},
+    {"unit": "w", "value": 1},
   ]
   with TestClient(app) as client:
     response = client.patch("/api/preferences", json={"chart_timeframes_default": tfs})
@@ -171,16 +171,48 @@ def test_patch_chart_timeframes_accepts_all_valid_units() -> None:
   assert response.json()["data"]["chart_timeframes_default"] == tfs
 
 
-def test_patch_chart_timeframes_rejects_wrong_casing() -> None:
-  """Wrong-casing units (d, w, M, H) are rejected with HTTP 400."""
+def test_patch_chart_timeframes_normalises_unit_casing() -> None:
+  """Uppercase units from an older client are stored lowercase (issue #263)."""
   with TestClient(app) as client:
-    for bad_unit in ("d", "w", "M", "H"):
+    response = client.patch(
+      "/api/preferences",
+      json={
+        "chart_timeframes_default": [
+          {"unit": "M", "value": 5},
+          {"unit": "H", "value": 4},
+          {"unit": "D", "value": 1},
+          {"unit": "W", "value": 1},
+        ]
+      },
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["chart_timeframes_default"] == [
+      {"unit": "m", "value": 5},
+      {"unit": "h", "value": 4},
+      {"unit": "d", "value": 1},
+      {"unit": "w", "value": 1},
+    ]
+
+    reread = client.get("/api/preferences").json()["data"]
+    assert reread["chart_timeframes_default"] == [
+      {"unit": "m", "value": 5},
+      {"unit": "h", "value": 4},
+      {"unit": "d", "value": 1},
+      {"unit": "w", "value": 1},
+    ]
+
+
+def test_patch_chart_timeframes_rejects_unknown_unit() -> None:
+  """Units outside {m, h, d, w} are rejected with HTTP 400."""
+  with TestClient(app) as client:
+    for bad_unit in ("x", "Minutes", "mo", ""):
       response = client.patch(
         "/api/preferences",
         json={"chart_timeframes_default": [{"unit": bad_unit, "value": 1}]},
       )
       assert response.status_code == 400, f"Expected 400 for unit={bad_unit!r}"
       assert response.json()["data"] is None
+      assert "m, h, d, w" in response.json()["error"]
 
 
 def test_patch_chart_timeframes_rejects_zero_value() -> None:
@@ -282,7 +314,7 @@ def test_patch_entry_timeframe_clearing_both_null() -> None:
     # First set them.
     client.patch(
       "/api/preferences",
-      json={"entry_timeframe_unit_default": "D", "entry_timeframe_value_default": 1},
+      json={"entry_timeframe_unit_default": "d", "entry_timeframe_value_default": 1},
     )
     # Now clear them by sending explicit nulls.
     response = client.patch(
@@ -310,6 +342,20 @@ def test_patch_entry_timeframe_invalid_unit_rejected() -> None:
   assert response.json()["data"] is None
 
 
+def test_patch_entry_timeframe_normalises_unit_casing() -> None:
+  """An uppercase entry_timeframe_unit_default is stored lowercase (issue #263)."""
+  with TestClient(app) as client:
+    response = client.patch(
+      "/api/preferences",
+      json={"entry_timeframe_unit_default": "D", "entry_timeframe_value_default": 1},
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["entry_timeframe_unit_default"] == "d"
+
+    reread = client.get("/api/preferences").json()["data"]
+    assert reread["entry_timeframe_unit_default"] == "d"
+
+
 # ---------------------------------------------------------------------------
 # Partial update — fields are independent (issue #235)
 # ---------------------------------------------------------------------------
@@ -321,7 +367,7 @@ def test_patch_chart_timeframes_alone_leaves_entry_timeframe_unchanged() -> None
     # Set the entry-timeframe pair first.
     client.patch(
       "/api/preferences",
-      json={"entry_timeframe_unit_default": "W", "entry_timeframe_value_default": 1},
+      json={"entry_timeframe_unit_default": "w", "entry_timeframe_value_default": 1},
     )
     # Patch only chart_timeframes_default.
     response = client.patch(
@@ -331,13 +377,13 @@ def test_patch_chart_timeframes_alone_leaves_entry_timeframe_unchanged() -> None
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["chart_timeframes_default"] == [{"unit": "m", "value": 5}]
-    assert data["entry_timeframe_unit_default"] == "W"
+    assert data["entry_timeframe_unit_default"] == "w"
     assert data["entry_timeframe_value_default"] == 1
 
 
 def test_patch_entry_timeframe_alone_leaves_chart_timeframes_unchanged() -> None:
   """Patching only the entry-timeframe pair does not touch chart_timeframes_default."""
-  tfs = [{"unit": "h", "value": 1}, {"unit": "D", "value": 1}]
+  tfs = [{"unit": "h", "value": 1}, {"unit": "d", "value": 1}]
   with TestClient(app) as client:
     client.patch("/api/preferences", json={"chart_timeframes_default": tfs})
     response = client.patch(

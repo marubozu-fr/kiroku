@@ -80,12 +80,11 @@ const SEVERITY_COLOR: Record<EmotionSeverity, string> = {
 
 const ACCOUNT_TYPES: readonly AccountType[] = ['test', 'demo', 'live']
 
-// Map legacy lowercase day/week units onto the canonical casing so trades
-// saved before this convention still resolve to a Select option when edited.
+// Map legacy uppercase units onto the canonical lowercase ones (issue #263) so
+// a trade fetched before the backend migration ran still resolves to a Select
+// option when edited.
 function normalizeTimeframeUnit(unit: string | null): string | null {
-  if (unit === 'd') return 'D'
-  if (unit === 'w') return 'W'
-  return unit
+  return unit === null ? null : unit.toLowerCase()
 }
 
 interface TradeFormValues {

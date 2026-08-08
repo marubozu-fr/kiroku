@@ -1,13 +1,13 @@
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
+from app.constants import normalize_timeframe_unit
 from app.errors import ValidationError
 from app.models.preferences import PreferencesUpdate
 from app.repositories import preferences_repository
 from app.services.chart_service import (
   CHART_TIMEFRAMES_WARNING_THRESHOLD,
-  VALID_TIMEFRAME_UNITS,
   validate_chart_timeframes,
 )
 
@@ -18,17 +18,19 @@ _NULLABLE_WRITE_THROUGH: frozenset[str] = frozenset(
 )
 
 
-def _validate_entry_timeframe_pair(unit: Any, value: Any) -> None:
-  """Raise ValidationError when an entry-timeframe pair has invalid values."""
-  if unit is not None and unit not in VALID_TIMEFRAME_UNITS:
-    raise ValidationError(
-      f"Invalid timeframe unit '{unit}'. Valid units: m, h, D, W"
-    )
+def _validate_entry_timeframe_pair(unit: Any, value: Any) -> Optional[str]:
+  """Validate an entry-timeframe pair and return the normalised unit.
+
+  Raises ValidationError when either half is invalid. None means "no default"
+  and is passed through untouched.
+  """
+  normalized_unit = normalize_timeframe_unit(unit) if unit is not None else None
   if value is not None:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
       raise ValidationError(
         f"Timeframe value must be a positive integer, got {value!r}"
       )
+  return normalized_unit
 
 
 async def get_preferences() -> dict[str, Any]:
@@ -64,8 +66,11 @@ async def update_preferences(payload: PreferencesUpdate) -> dict[str, Any]:
         raise ValidationError("Backup directory is not writable")
 
   # --- Validate chart_timeframes_default ---
+  # Persist the normalised list so stored units are always lowercase.
   if "chart_timeframes_default" in set_fields:
-    validate_chart_timeframes(set_fields["chart_timeframes_default"])
+    fields["chart_timeframes_default"] = validate_chart_timeframes(
+      set_fields["chart_timeframes_default"]
+    )
 
   # --- Validate entry-timeframe pair ---
   # The two fields must always be sent together: providing only one of them
@@ -78,7 +83,7 @@ async def update_preferences(payload: PreferencesUpdate) -> dict[str, Any]:
       "must be provided together"
     )
   if unit_set and value_set:
-    _validate_entry_timeframe_pair(
+    fields["entry_timeframe_unit_default"] = _validate_entry_timeframe_pair(
       set_fields["entry_timeframe_unit_default"],
       set_fields["entry_timeframe_value_default"],
     )

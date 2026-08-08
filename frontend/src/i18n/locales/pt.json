@@ -796,8 +796,8 @@
       "timeframe_units": {
         "m": "Minutos",
         "h": "Horas",
-        "D": "Dias",
-        "W": "Semanas"
+        "d": "Dias",
+        "w": "Semanas"
       },
       "validation": {
         "asset_required": "O ativo é obrigatório",
